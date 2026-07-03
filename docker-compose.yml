@@ -1,0 +1,68 @@
+services:
+
+  db:
+    image: postgres:17
+    container_name: ecommerce_db
+
+    environment:
+      POSTGRES_DB: store_db
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: 535353aaa
+
+    ports:
+      - "5432:5432"
+
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+
+    env_file:
+      - .env
+  redis:
+      image: redis:7-alpine
+
+      container_name: ecommerce_redis
+
+      ports:
+       - "6379:6379"
+
+  web:
+    build: .
+    container_name: ecommerce_web
+
+    ports:
+      - "8000:8000"
+
+    depends_on:
+      - db
+
+    env_file:
+      - .env
+
+    command: gunicorn MyFirstProject.wsgi:application --bind 0.0.0.0:8000
+  celery:
+    build: .
+    container_name: ecommerce_celery
+
+    command: celery -A MyFirstProject worker -l info
+
+    depends_on:
+      - db
+      - redis
+
+    env_file:
+      - .env
+  celery-beat:
+    build: .
+    container_name: ecommerce_celery_beat
+
+    command: celery -A MyFirstProject beat -l info
+
+    depends_on:
+      - db
+      - redis
+
+    env_file:
+      - .env
+
+volumes:
+  postgres_data:
