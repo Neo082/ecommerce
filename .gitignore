@@ -1,45 +1,72 @@
+# -----------------------------
 # Python
+# -----------------------------
 __pycache__/
 *.py[cod]
 *$py.class
 
+# -----------------------------
 # Virtual Environment
+# -----------------------------
 venv/
-.env
 
+# -----------------------------
+# Environment Variables
+# -----------------------------
+.env
+.env.*
+!.env.example
+
+# -----------------------------
 # Django
+# -----------------------------
 *.log
 db.sqlite3
 media/
 staticfiles/
 
-# Environment Variables
-.env
-
-# IDE
-.idea/
-.vscode/
-
-# macOS
-.DS_Store
-
-# Windows
-Thumbs.db
-
-# Pytest
+# -----------------------------
+# Testing
+# -----------------------------
 .pytest_cache/
-
-# Mypy
 .mypy_cache/
-
-# Coverage
 .coverage
 htmlcov/
 
+# -----------------------------
+# IDE
+# -----------------------------
+.idea/
+.vscode/
+
+# -----------------------------
+# Operating System
+# -----------------------------
+.DS_Store
+Thumbs.db
+
+# -----------------------------
 # Docker
+# -----------------------------
 *.pid
 
-# Misc
+# -----------------------------
+# Backups
+# -----------------------------
+backups/
+
+# -----------------------------
+# Certbot
+# -----------------------------
+certbot/
+
+# -----------------------------
+# Temporary / Backup files
+# -----------------------------
+*.bak
 *.swp
+
+# -----------------------------
+# Project temporary files
+# -----------------------------
 output1.txt
-merge_py_files.py
