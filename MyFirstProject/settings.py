@@ -234,3 +234,33 @@ CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=[]
 )
+
+# -------------------------------------------------
+# HTTPS / Security Settings
+# -------------------------------------------------
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+SECURE_SSL_REDIRECT = True
+
+SESSION_COOKIE_SECURE = True
+CSRF_COOKIE_SECURE = True
+
+SECURE_HSTS_SECONDS = 31536000
+SECURE_HSTS_INCLUDE_SUBDOMAINS = True
+SECURE_HSTS_PRELOAD = True
+
+SECURE_CONTENT_TYPE_NOSNIFF = True
+
+SECURE_REFERRER_POLICY = "same-origin"
+
+PAYMENT = {
+    "MERCHANT_ID": env("ZARINPAL_MERCHANT_ID"),
+    "SANDBOX": env.bool("ZARINPAL_SANDBOX", default=True),
+    "TIMEOUT": env.int("PAYMENT_TIMEOUT", default=10),
+    "CALLBACK_URL": env("PAYMENT_CALLBACK_URL"),
+
+    "REQUEST_URL": "https://payment.zarinpal.com/pg/v4/payment/request.json",
+    "VERIFY_URL": "https://payment.zarinpal.com/pg/v4/payment/verify.json",
+    "START_PAY_URL": "https://payment.zarinpal.com/pg/StartPay/",
+}

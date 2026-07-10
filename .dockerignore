@@ -4,3 +4,6 @@ venv
 .git
 __pycache__
 *.pyc
+
+certbot/
+.env.save

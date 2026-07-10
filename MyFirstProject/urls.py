@@ -20,7 +20,9 @@ from django.conf import settings
 from django.conf.urls.static import static
 from rest_framework_simplejwt.views import (TokenObtainPairView,TokenRefreshView,)
 from drf_spectacular.views import (SpectacularAPIView,SpectacularSwaggerView,)
+from django.views.generic import RedirectView
 urlpatterns = [
+    path("", RedirectView.as_view(url="/api/docs/", permanent=False)),
     path('admin/', admin.site.urls),
     path('api/products/', include('products.urls')),
     path('api/carts/', include('carts.urls')),

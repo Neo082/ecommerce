@@ -1,4 +1,4 @@
-
+from .services import PaymentService, ZarinpalGateway
 from django.db import transaction
 from rest_framework.permissions import IsAuthenticated,IsAdminUser
 from rest_framework.views import APIView
@@ -10,6 +10,7 @@ from .serializers import OrderSerializer
 from .services import send_order_email
 import logging
 from drf_spectacular.utils import extend_schema
+from orders.services.exceptions import PaymentError
 
 logger = logging.getLogger('shop')
 
@@ -63,28 +64,35 @@ class StartPaymentView(GenericAPIView):
 
     def post(self, request):
 
-        serializer = self.get_serializer(
-            data=request.data,
-            context={'request': request}
+    	serializer = self.get_serializer(
+        	data=request.data,
+        	context={"request": request},
+    	)
+
+    	serializer.is_valid(raise_exception=True)
+
+    	order = serializer.order
+
+    	payment = order.payment
+
+    	service = PaymentService(ZarinpalGateway())
+    	try :
+            result = service.request_payment(payment)
+    	except PaymentError as exc:
+                logger.exception("Payment request failed")
+                return Response(
+                    {"detail": str(exc)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+    	return Response(
+                {
+                    "payment_id": payment.id,
+                    "authority": result["authority"],
+                    "payment_url": result["payment_url"],
+               },
+               status=status.HTTP_200_OK,
         )
-
-        serializer.is_valid(raise_exception=True)
-
-        order = serializer.order
-
-        payment, created = Payment.objects.get_or_create(
-            order=order,
-            defaults={
-                'amount': order.total_price,
-                'status': 'pending'
-            }
-        )
-
-        return Response({
-            'payment_id': payment.id,
-            'amount': payment.amount,
-            'status': payment.status
-        })
 
 class VerifyPaymentView(GenericAPIView):
 
@@ -93,34 +101,70 @@ class VerifyPaymentView(GenericAPIView):
 
     def post(self, request):
 
-        serializer = self.get_serializer(
-            data=request.data,
-            context={'request': request}
-        )
+    	serializer = self.get_serializer(
+        	data=request.data,
+        	context={"request": request},
+    	)
 
-        serializer.is_valid(raise_exception=True)
+    	serializer.is_valid(raise_exception=True)
 
-        payment = serializer.payment
+    	payment = serializer.payment
 
-        if payment.status == 'success':
+    	if payment.status == "success":
+        	return Response(
+            	{"detail": "Payment already verified"},
+            	status=status.HTTP_200_OK,
+        	)
 
-            return Response({'detail': 'Payment already verified'})
+    	service = PaymentService(ZarinpalGateway())
 
-        with transaction.atomic():
+    	try:
+                result = service.verify_payment(
+                    payment=payment,
+                    authority=payment.authority,
+                )
+    	except PaymentError as exc:
+                logger.exception("Payment verification failed")
+                return Response(
+                    {"detail": str(exc)},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
 
-            payment.status = 'success'
-            payment.save(update_fields=['status'])
-            logger.info(f"Payment {payment.id} verified for order {payment.order.id}")
-            order = payment.order
-            order.change_status('paid')
-            logger.info(f"Order {order.id} status changed to paid")
-            send_order_email(
-                order,
-                subject="Payment Successful",
-                message=f"Your order #{order.id} has been paid successfully."
-            )
+    	if not result["success"]:
+        	payment.status = "failed"
+        	payment.save(update_fields=["status"])
 
-        return Response({'detail': 'Payment successful','order_id': order.id})
+        	return Response(
+            		{"detail": "Payment verification failed"},
+            		status=status.HTTP_400_BAD_REQUEST,
+        	)
+
+    	with transaction.atomic():
+        	payment.status = "success"
+        	payment.ref_id = result["ref_id"]
+        	payment.save(update_fields=["status", "ref_id"])
+
+        	order = payment.order
+        	order.change_status("paid")
+
+        	logger.info(
+            		f"Payment {payment.id} verified for order {order.id}"
+        	)
+
+        	send_order_email(
+            		order,
+            		subject="Payment Successful",
+            		message=f"Your order #{order.id} has been paid successfully.",
+        	)
+
+    	return Response(
+        	{
+            		"detail": "Payment successful",
+            		"order_id": order.id,
+            		"ref_id": payment.ref_id,
+        	},
+        	status=status.HTTP_200_OK,
+    	)
 
 class FailPaymentView(GenericAPIView):
 
@@ -176,20 +220,6 @@ class MyOrdersAPIView(ListAPIView):
 
         return queryset
 
-    def get_queryset(self):
-
-        queryset = Order.objects.filter(
-            user=self.request.user
-        ).prefetch_related(
-            'items__product'
-        ).order_by('-id')
-
-        status = self.request.query_params.get('status')
-
-        if status:
-            queryset = queryset.filter(status=status)
-
-        return queryset
 @extend_schema(request=None,responses={200: None})
 class CancelOrderAPIView(APIView):
 
