@@ -5,9 +5,16 @@ from rest_framework import status
 from rest_framework.response import Response
 from rest_framework.views import APIView
 from rest_framework.permissions import IsAuthenticated
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import (extend_schema,OpenApiResponse,)
 # Create your views here.
-
+@extend_schema(
+    tags=["Cart"],
+    summary="Retrieve my cart",
+    description="Returns the authenticated user's shopping cart and its items.",
+    responses={
+        200: CartSerializer,
+    },
+)
 class CartDetailAPIView(RetrieveAPIView):
     serializer_class = CartSerializer
     permission_classes = [IsAuthenticated]
@@ -15,12 +22,24 @@ class CartDetailAPIView(RetrieveAPIView):
     def get_object(self):
         cart, created = Cart.objects.get_or_create(user=self.request.user)
         return cart
+
 @extend_schema(
     tags=["Cart"],
     summary="Add product to cart",
-    description="Add a product to authenticated user's cart",
+    description="Adds a product to the authenticated user's shopping cart.",
+    request=AddToCartSerializer,
+    responses={
+        201: OpenApiResponse(
+            description="Product added to cart successfully.",
+        ),
+        400: OpenApiResponse(
+            description="Validation error.",
+        ),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+    },
 )
-
 class AddToCartAPIView(GenericAPIView):
 
     permission_classes = [IsAuthenticated]
@@ -45,6 +64,23 @@ class AddToCartAPIView(GenericAPIView):
             status=status.HTTP_201_CREATED
         )
 
+@extend_schema(
+    tags=["Cart"],
+    summary="Remove product from cart",
+    description="Removes a product from the authenticated user's shopping cart.",
+    request=RemoveFromCartSerializer,
+    responses={
+        200: OpenApiResponse(
+            description="Product removed successfully.",
+        ),
+        400: OpenApiResponse(
+            description="Validation error.",
+        ),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+    },
+)
 class RemoveFromCartAPIView(GenericAPIView):
 
     permission_classes = [IsAuthenticated]
@@ -64,6 +100,21 @@ class RemoveFromCartAPIView(GenericAPIView):
             {'message': 'Product removed successfully'},
             status=status.HTTP_200_OK
         )
+
+@extend_schema(
+    tags=["Cart"],
+    summary="Clear cart",
+    description="Removes all products from the authenticated user's shopping cart.",
+    request=ClearCartSerializer,
+    responses={
+        200: OpenApiResponse(
+            description="Cart cleared successfully.",
+        ),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+    },
+)
 class ClearCartAPIView(GenericAPIView):
 
     permission_classes = [IsAuthenticated]

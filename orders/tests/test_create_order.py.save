@@ -1,0 +1,40 @@
+from decimal import Decimal
+
+from django.test import TestCase
+from rest_framework.test import APIRequestFactory
+
+from account.models import User
+from carts.models import Cart, CartItem
+from products.models import Product
+from orders.models import Order, Payment
+from orders.serializers import CreateOrderSerializer
+
+class CreateOrderTests(TestCase):
+
+    def setUp(self):
+        self.user = User.objects.create_user(
+            email="test@example.com",
+            username="testuser",
+            phone_number="09123456789",
+            password="test12345",
+        )
+
+        self.product = Product.objects.create(
+            title="Test Product",
+            slug="test-product",
+            price=Decimal("100000.00"),
+            inventory=10,
+            is_active=True,
+        )
+
+        self.cart = Cart.objects.create(
+            user=self.user,
+        )
+
+        CartItem.objects.create(
+            cart=self.cart,
+            product=self.product,
+            quantity=2,
+        )
+
+        self.service = CreateOrderService()

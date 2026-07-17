@@ -153,15 +153,18 @@ class StartPaymentSerializer(serializers.Serializer):
 
 class VerifyPaymentSerializer(serializers.Serializer):
 
-    payment_id = serializers.IntegerField()
+    authority = serializers.CharField(max_length=255)
 
-    def validate_payment_id(self, value):
-
-        user = self.context['request'].user
-
+    def validate_authority(self, value):
         try:
-            payment = Payment.objects.select_related('order').get(id=value,order__user=user)
+            payment = (
+                Payment.objects
+                .select_related("order")
+                .get(authority=value)
+            )
         except Payment.DoesNotExist:
             raise serializers.ValidationError("Payment not found")
+
         self.payment = payment
+
         return value

@@ -1,0 +1,41 @@
+from decimal import Decimal
+
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+
+from rest_framework import status
+from rest_framework.test import APITestCase
+
+from products.models import Product
+from carts.models import Cart, CartItem
+from orders.models import Order
+
+User = get_user_model()
+
+
+class OrderAPITestCase(APITestCase):
+
+    def setUp(self):
+
+        self.user = User.objects.create_user(
+            username="neo",
+            password="12345678"
+        )
+
+        self.client.force_authenticate(self.user)
+
+        self.product = Product.objects.create(
+            title="Phone",
+            price=Decimal("100"),
+            inventory=10
+        )
+
+        self.cart = Cart.objects.create(
+            user=self.user
+        )
+
+        CartItem.objects.create(
+            cart=self.cart,
+            product=self.product,
+            quantity=2
+        )

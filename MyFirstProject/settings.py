@@ -15,9 +15,10 @@ from datetime import timedelta
 import os
 import environ
 from pathlib import Path
-
+from logging.handlers import RotatingFileHandler
+import sys
 BASE_DIR = Path(__file__).resolve().parent.parent
-
+LOG_DIR = BASE_DIR / "logs"
 env = environ.Env()
 
 environ.Env.read_env(BASE_DIR / ".env")
@@ -208,28 +209,6 @@ LOGGING = {
         },
     },
 }
-SPECTACULAR_SETTINGS = {
-    'TITLE': 'Ecommerce API',
-    'DESCRIPTION': 'Django DRF Ecommerce Project',
-    'VERSION': '1.0.0',
-    'SERVE_INCLUDE_SCHEMA': False,
-
-    'SECURITY': [
-        {
-            'BearerAuth': [],
-        }
-    ],
-
-    'COMPONENTS': {
-        'securitySchemes': {
-            'BearerAuth': {
-                'type': 'http',
-                'scheme': 'bearer',
-                'bearerFormat': 'JWT',
-            }
-        }
-    }
-}
 CSRF_TRUSTED_ORIGINS = env.list(
     "CSRF_TRUSTED_ORIGINS",
     default=[]
@@ -241,10 +220,20 @@ CSRF_TRUSTED_ORIGINS = env.list(
 
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 
-SECURE_SSL_REDIRECT = True
+# SECURE_SSL_REDIRECT = True
 
-SESSION_COOKIE_SECURE = True
-CSRF_COOKIE_SECURE = True
+# SESSION_COOKIE_SECURE = True
+# CSRF_COOKIE_SECURE = True
+
+TESTING = "test" in sys.argv
+
+SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+
+SECURE_SSL_REDIRECT = not TESTING
+
+SESSION_COOKIE_SECURE = not TESTING
+CSRF_COOKIE_SECURE = not TESTING
+
 
 SECURE_HSTS_SECONDS = 31536000
 SECURE_HSTS_INCLUDE_SUBDOMAINS = True
@@ -255,6 +244,7 @@ SECURE_CONTENT_TYPE_NOSNIFF = True
 SECURE_REFERRER_POLICY = "same-origin"
 
 PAYMENT = {
+    "BACKEND": env("PAYMENT_BACKEND", default="mock"),
     "MERCHANT_ID": env("ZARINPAL_MERCHANT_ID"),
     "SANDBOX": env.bool("ZARINPAL_SANDBOX", default=True),
     "TIMEOUT": env.int("PAYMENT_TIMEOUT", default=10),
@@ -263,4 +253,136 @@ PAYMENT = {
     "REQUEST_URL": "https://payment.zarinpal.com/pg/v4/payment/request.json",
     "VERIFY_URL": "https://payment.zarinpal.com/pg/v4/payment/verify.json",
     "START_PAY_URL": "https://payment.zarinpal.com/pg/StartPay/",
+}
+
+LOGGING = {
+    "version": 1,
+    "disable_existing_loggers": False,
+
+    "formatters": {
+        "standard": {
+            "format": "[{asctime}] {levelname} {name}:{lineno} - {message}",
+            "style": "{",
+        },
+    },
+
+    "handlers": {
+        "console": {
+            "class": "logging.StreamHandler",
+            "formatter": "standard",
+        },
+
+        "django_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": LOG_DIR / "django.log",
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 5,
+            "formatter": "standard",
+        },
+
+        "payment_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": LOG_DIR / "payment.log",
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 5,
+            "formatter": "standard",
+        },
+
+        "error_file": {
+            "class": "logging.handlers.RotatingFileHandler",
+            "filename": LOG_DIR / "error.log",
+            "level": "ERROR",
+            "maxBytes": 5 * 1024 * 1024,
+            "backupCount": 5,
+            "formatter": "standard",
+        },
+    },
+
+    "loggers": {
+
+        "django": {
+            "handlers": ["console", "django_file"],
+            "level": "INFO",
+            "propagate": True,
+        },
+
+        "payment": {
+            "handlers": ["console", "payment_file"],
+            "level": "INFO",
+            "propagate": False,
+        },
+
+        "django.request": {
+            "handlers": ["error_file"],
+            "level": "ERROR",
+            "propagate": False,
+        },
+
+    },
+}
+SPECTACULAR_SETTINGS = {
+    "TITLE": "Ecommerce API",
+    "DESCRIPTION": (
+        "RESTful API for the Ecommerce project built with Django REST Framework. "
+        "Provides authentication, product management, shopping cart, order "
+        "processing, and payment APIs."
+    ),
+    "VERSION": "1.0.0",
+
+    "SERVE_INCLUDE_SCHEMA": False,
+
+    "SWAGGER_UI_SETTINGS": {
+        "persistAuthorization": True,
+        "displayRequestDuration": True,
+        "filter": True,
+        "deepLinking": True,
+    },
+
+    "SECURITY": [
+        {
+            "BearerAuth": [],
+        }
+    ],
+
+    "COMPONENTS": {
+        "securitySchemes": {
+            "BearerAuth": {
+                "type": "http",
+                "scheme": "bearer",
+                "bearerFormat": "JWT",
+                "description": (
+                    "Enter your JWT access token.\n\n"
+                    "Example:\n"
+                    "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9..."
+                ),
+            }
+        }
+    },
+
+    "TAGS": [
+        {
+            "name": "Authentication",
+            "description": "User registration, login, token management and profile.",
+        },
+        {
+            "name": "Products",
+            "description": "Browse and manage products.",
+        },
+        {
+            "name": "Cart",
+            "description": "Shopping cart operations.",
+        },
+        {
+            "name": "Orders",
+            "description": "Order creation and management.",
+        },
+        {
+            "name": "Payments",
+            "description": "Payment lifecycle endpoints.",
+        },
+        {
+            "name": "Admin Orders",
+            "description": "Administrative order operations.",
+        },
+    ],
 }
