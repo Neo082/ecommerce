@@ -4,10 +4,8 @@ services:
     image: postgres:17
     container_name: ecommerce_db
 
-    environment:
-      POSTGRES_DB: store_db
-      POSTGRES_USER: postgres
-      POSTGRES_PASSWORD: 535353aaa
+    env_file:
+      - .env.dev
 
     ports:
       - "5432:5432"
@@ -15,54 +13,93 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
 
-    env_file:
-      - .env
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d store_db"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
   redis:
-      image: redis:7-alpine
+    image: redis:7-alpine
+    container_name: ecommerce_redis
 
-      container_name: ecommerce_redis
-
-      ports:
-       - "6379:6379"
+    ports:
+      - "6379:6379"
 
   web:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+
     container_name: ecommerce_web
+
+    command: python manage.py runserver 0.0.0.0:8000
+
+    env_file:
+      - .env.dev
 
     ports:
       - "8000:8000"
 
+    volumes:
+      - .:/app
+
     depends_on:
-      - db
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
 
-    env_file:
-      - .env
+    tty: true
+    stdin_open: true
 
-    command: gunicorn MyFirstProject.wsgi:application --bind 0.0.0.0:8000
   celery:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+
     container_name: ecommerce_celery
 
     command: celery -A MyFirstProject worker -l info
 
-    depends_on:
-      - db
-      - redis
-
     env_file:
-      - .env
+      - .env.dev
+
+    volumes:
+      - .:/app
+
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+    tty: true
+    stdin_open: true
+
   celery-beat:
-    build: .
+    build:
+      context: .
+      dockerfile: Dockerfile.dev
+
     container_name: ecommerce_celery_beat
 
     command: celery -A MyFirstProject beat -l info
 
-    depends_on:
-      - db
-      - redis
-
     env_file:
-      - .env
+      - .env.dev
+
+    volumes:
+      - .:/app
+
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_started
+
+    tty: true
+    stdin_open: true
 
 volumes:
   postgres_data:

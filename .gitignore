@@ -70,3 +70,4 @@ certbot/
 # Project temporary files
 # -----------------------------
 output1.txt
+celerybeat-schedule
