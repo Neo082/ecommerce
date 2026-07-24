@@ -2,12 +2,17 @@ from rest_framework import serializers
 from .models import Cart, CartItem
 from products.models import Product
 from decimal import Decimal
-
+from products.serializers import ProductSerializer
 class CartItemSerializer(serializers.ModelSerializer):
-    product_name = serializers.CharField(source='product.name', read_only=True)
+    product = ProductSerializer(read_only=True)
+
     class Meta:
         model = CartItem
-        fields =  ['id', 'product', 'product_name', 'quantity']
+        fields = [
+            "id",
+            "product",
+            "quantity",
+        ]
 
 class CartSerializer(serializers.ModelSerializer):
     items = CartItemSerializer(many=True, read_only=True)
@@ -83,13 +88,7 @@ class RemoveFromCartSerializer(serializers.Serializer):
 
     def save(self):
 
-        cart_item = self.validated_data['cart_item']
-
-        if cart_item.quantity > 1:
-            cart_item.quantity -= 1
-            cart_item.save()
-            return cart_item
-
+        cart_item = self.validated_data["cart_item"]
         cart_item.delete()
 
         return None
@@ -111,3 +110,7 @@ class ClearCartSerializer(serializers.Serializer):
         cart = self.validated_data['cart']
         cart.items.all().delete()
         return cart
+
+class UpdateCartItemSerializer(serializers.Serializer):
+    product_id = serializers.IntegerField()
+    quantity = serializers.IntegerField(min_value=1)
