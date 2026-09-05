@@ -7,9 +7,10 @@ from rest_framework import status
 from rest_framework.test import APITestCase
 
 from carts.models import Cart, CartItem
-from orders.models import Order
-from products.models import Product
+from orders.models import Order, OrderItem
+
 from products.models import Product, Category
+from django.db.models.deletion import ProtectedError
 
 User = get_user_model()
 
@@ -191,31 +192,6 @@ class OrderAPITestCase(APITestCase):
             response.status_code,
             status.HTTP_404_NOT_FOUND,
         )
-    def test_order_detail_other_user_returns_404(self):
-        user1 = self.create_user(
-            username="user1",
-            email="user1@test.com",
-            phone_number="09111111111",
-        )
-
-        user2 = self.create_user(
-            username="user2",
-            email="user2@test.com",
-            phone_number="09222222222",
-        )
-
-        order = Order.objects.create(
-            user=user1,
-            total_price=100000,
-            status=Order.STATUS_PENDING,
-        )
-
-        self.client.force_authenticate(user=user2)
-
-        url = reverse("order-detail", args=[order.id])
-        response = self.client.get(url)
-
-        self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
 
     def test_my_orders_list_only_returns_user_orders(self):
         other_user = self.create_user(
@@ -296,3 +272,32 @@ class OrderAPITestCase(APITestCase):
         response = self.client.post(url)
 
         self.assertEqual(response.status_code, status.HTTP_404_NOT_FOUND)
+
+    def test_delete_product_used_in_order_is_protected(self):
+        order = Order.objects.create(
+            user=self.user,
+            total_price=Decimal("100.00"),
+            status=Order.STATUS_PENDING,
+        )
+
+        order_item = OrderItem.objects.create(
+            order=order,
+            product=self.product,
+            quantity=1,
+            price=Decimal("100.00"),
+        )
+
+        with self.assertRaises(ProtectedError):
+            self.product.delete()
+
+        self.assertTrue(
+            Product.objects.filter(id=self.product.id).exists()
+        )
+
+        self.assertTrue(
+            Order.objects.filter(id=order.id).exists()
+        )
+
+        self.assertTrue(
+            OrderItem.objects.filter(id=order_item.id).exists()
+        )

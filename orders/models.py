@@ -1,7 +1,7 @@
 from django.db import models
 from django.conf import settings
 from products.models import Product
-
+from coupons.models import Coupon
 # Create your models here.
 
 class Order(models.Model):
@@ -21,6 +21,19 @@ class Order(models.Model):
 
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name='orders')
     total_price = models.DecimalField(max_digits=10, decimal_places=2, default=0)
+    coupon = models.ForeignKey(
+        Coupon,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name="orders",
+    )
+
+    discount_amount = models.DecimalField(
+        max_digits=10,
+        decimal_places=2,
+        default=0,
+    )
     status = models.CharField(max_length=20, choices=STATUS_CHOICES, default=STATUS_PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     cart_snapshot_hash = models.CharField(max_length=64, null=True, blank=True)
@@ -54,7 +67,7 @@ class OrderItem(models.Model):
 
     product = models.ForeignKey(
         Product,
-        on_delete=models.CASCADE
+        on_delete=models.PROTECT
     )
 
     quantity = models.PositiveIntegerField()
@@ -122,6 +135,15 @@ class Payment(models.Model):
     )
 
     created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(
+                fields=["authority"],
+                condition=models.Q(authority__isnull=False),
+                name="unique_payment_authority",
+            ),
+        ]
 
     def __str__(self):
         return f"Payment {self.id}"

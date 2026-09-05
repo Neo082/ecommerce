@@ -1,13 +1,18 @@
 
 from rest_framework.response import Response
 from rest_framework import status
-from rest_framework.generics import RetrieveAPIView,GenericAPIView
+from rest_framework.generics import RetrieveAPIView,GenericAPIView,ListCreateAPIView,RetrieveUpdateDestroyAPIView
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.views import APIView
 from rest_framework.generics import UpdateAPIView
 from drf_spectacular.utils import (extend_schema,OpenApiResponse,)
 from rest_framework.generics import GenericAPIView
-from .serializers import RegisterSerializer,ProfileSerializer,ProfileUpdateSerializer, ChangePasswordSerializer, LogoutSerializer
+from .serializers import RegisterSerializer,ProfileSerializer,ProfileUpdateSerializer, ChangePasswordSerializer, LogoutSerializer, AddressSerializer
+from .models import Address
+from MyFirstProject.throttles import (
+    RegisterRateThrottle,
+    ChangePasswordRateThrottle,
+)
 
 @extend_schema(
     tags=["Accounts"],
@@ -26,6 +31,7 @@ from .serializers import RegisterSerializer,ProfileSerializer,ProfileUpdateSeria
 class RegisterAPIView(GenericAPIView):
 
     serializer_class = RegisterSerializer
+    throttle_classes = [RegisterRateThrottle]
 
     def post(self, request):
 
@@ -34,7 +40,13 @@ class RegisterAPIView(GenericAPIView):
 
         user = serializer.save()
 
-        return Response({"message": "User registered successfully","user_id": user.id},status=status.HTTP_201_CREATED)
+        return Response(
+            {
+                "message": "User registered successfully",
+                "user_id": user.id,
+            },
+            status=status.HTTP_201_CREATED,
+        )
 
 @extend_schema(
     tags=["Accounts"],
@@ -99,15 +111,22 @@ class ChangePasswordAPIView(GenericAPIView):
 
     permission_classes = [IsAuthenticated]
     serializer_class = ChangePasswordSerializer
+    throttle_classes = [ChangePasswordRateThrottle]
 
     def post(self, request):
 
-        serializer = self.get_serializer(data=request.data,context={'request': request})
+        serializer = self.get_serializer(
+            data=request.data,
+            context={'request': request},
+        )
 
         serializer.is_valid(raise_exception=True)
         serializer.save()
 
-        return Response({'message': 'Password changed successfully'},status=status.HTTP_200_OK)
+        return Response(
+            {'message': 'Password changed successfully'},
+            status=status.HTTP_200_OK,
+        )
 
 
 @extend_schema(
@@ -140,3 +159,55 @@ class LogoutAPIView(GenericAPIView):
         serializer.save()
 
         return Response({'message': 'Logged out successfully'},status=status.HTTP_200_OK)
+
+class AddressListCreateAPIView(ListCreateAPIView):
+
+    queryset = Address.objects.none()
+    serializer_class = AddressSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        if getattr(self, "swagger_fake_view", False):
+            return Address.objects.none()
+
+        return Address.objects.filter(
+            user=self.request.user
+        ).order_by('-is_default', '-created_at')
+
+    def perform_create(self, serializer):
+        is_default = serializer.validated_data.get('is_default', False)
+
+        if is_default:
+            Address.objects.filter(
+                user=self.request.user,
+                is_default=True
+            ).update(is_default=False)
+
+        serializer.save(user=self.request.user)
+
+
+class AddressDetailAPIView(RetrieveUpdateDestroyAPIView):
+
+    serializer_class = AddressSerializer
+    permission_classes = [IsAuthenticated]
+
+    def get_queryset(self):
+        return Address.objects.filter(
+            user=self.request.user
+        )
+
+    def perform_update(self, serializer):
+        is_default = serializer.validated_data.get(
+            'is_default',
+            serializer.instance.is_default
+        )
+
+        if is_default:
+            Address.objects.filter(
+                user=self.request.user,
+                is_default=True
+            ).exclude(
+                pk=serializer.instance.pk
+            ).update(is_default=False)
+
+        serializer.save()

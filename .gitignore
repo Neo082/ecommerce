@@ -71,3 +71,14 @@ certbot/
 # -----------------------------
 output1.txt
 celerybeat-schedule
+celerybeat-schedule*
+# Next.js
+.next/
+node_modules/
+
+# Environment
+.env.local
+.env
+
+# Logs
+*.log

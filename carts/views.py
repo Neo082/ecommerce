@@ -167,7 +167,9 @@ class UpdateCartItemAPIView(APIView):
         product_id = serializer.validated_data["product_id"]
         quantity = serializer.validated_data["quantity"]
 
-        cart = Cart.objects.get(user=request.user)
+        cart, _ = Cart.objects.get_or_create(
+            user=request.user
+        )
 
         try:
             item = cart.items.get(product_id=product_id)
@@ -176,11 +178,13 @@ class UpdateCartItemAPIView(APIView):
                 {"detail": "Item not found in cart."},
                 status=status.HTTP_404_NOT_FOUND,
             )
+
         if quantity > item.product.inventory:
             return Response(
                 {"detail": "Not enough inventory."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
         item.quantity = quantity
         item.save()
 
