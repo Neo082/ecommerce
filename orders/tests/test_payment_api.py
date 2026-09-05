@@ -1,10 +1,10 @@
 from decimal import Decimal
 from unittest.mock import MagicMock, patch
-
+from orders.models import Order, OrderItem, Payment
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
-
+from products.models import Category, Product
 from orders.models import Order, Payment
 
 User = get_user_model()
@@ -179,30 +179,42 @@ class VerifyPaymentAPITest(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_200_OK,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/success",
+            response["Location"],
         )
 
         self.payment.refresh_from_db()
         self.order.refresh_from_db()
 
-        self.assertEqual(self.payment.status, "success")
-        self.assertEqual(self.payment.ref_id, "987654321")
-        self.assertEqual(self.order.status, Order.STATUS_PAID)
-
         self.assertEqual(
-            response.data["detail"],
-            "Payment successful",
+            self.payment.status,
+            "success",
         )
 
         self.assertEqual(
-            response.data["order_id"],
-            self.order.id,
-        )
-
-        self.assertEqual(
-            response.data["ref_id"],
+            self.payment.ref_id,
             "987654321",
         )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_PAID,
+        )
+
+        self.assertIn(
+            f"order={self.order.id}",
+            response["Location"],
+        )
+
+        self.assertIn(
+            f"ref={self.payment.ref_id}",
+            response["Location"],
+        )
+
         mock_gateway.verify_payment.assert_called_once()
 
     def test_verify_payment_invalid_authority(self):
@@ -232,13 +244,20 @@ class VerifyPaymentAPITest(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_302_FOUND,
         )
 
-        self.assertEqual(
-            response.data["detail"],
-            "Payment was cancelled.",
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
         )
+
+        self.assertIn(
+            "reason=cancelled",
+            response["Location"],
+        )
+
+
 
     def test_verify_payment_missing_authority(self):
         response = self.client.get(
@@ -300,16 +319,257 @@ class VerifyPaymentAPITest(APITestCase):
 
         self.assertEqual(
             response.status_code,
-            status.HTTP_400_BAD_REQUEST,
+            status.HTTP_302_FOUND,
         )
 
-        self.assertIn("detail", response.data)
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "reason=verification_failed",
+            response["Location"],
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "reason=verification_failed",
+            response["Location"],
+        )
 
         self.payment.refresh_from_db()
 
         self.assertEqual(self.payment.status, "failed")
 
         mock_gateway.verify_payment.assert_called_once()
+
+    def test_verify_payment_nok_does_not_downgrade_successful_payment(self):
+        self.payment.status = "success"
+        self.payment.ref_id = "987654321"
+        self.payment.save(
+            update_fields=["status", "ref_id"]
+        )
+
+        self.order.status = Order.STATUS_PAID
+        self.order.save(update_fields=["status"])
+
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "MOCK123",
+                "Status": "NOK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/success",
+            response["Location"],
+        )
+
+        self.assertIn(
+            f"order={self.order.id}",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "ref=987654321",
+            response["Location"],
+        )
+
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(
+            self.payment.status,
+            "success",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_PAID,
+        )
+
+    def test_verify_payment_nok_fails_pending_payment_and_cancels_order(self):
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "MOCK123",
+                "Status": "NOK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "reason=cancelled",
+            response["Location"],
+        )
+
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(
+            self.payment.status,
+            "failed",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_CANCELLED,
+        )
+
+    @patch("orders.views.GatewayFactory.create")
+    def test_verify_payment_nok_does_not_call_gateway(
+            self,
+            mock_create_gateway,
+    ):
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "MOCK123",
+                "Status": "NOK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "reason=cancelled",
+            response["Location"],
+        )
+
+        mock_create_gateway.assert_not_called()
+
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(
+            self.payment.status,
+            "failed",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_CANCELLED,
+        )
+
+    def test_verify_payment_nok_invalid_authority_does_not_change_payment(self):
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "INVALID-AUTHORITY",
+                "Status": "NOK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_400_BAD_REQUEST,
+        )
+
+        self.assertEqual(
+            response.data["detail"],
+            "Payment not found.",
+        )
+
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(
+            self.payment.status,
+            "pending",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_PENDING,
+        )
+
+    def test_verify_payment_nok_restores_inventory(self):
+        category = Category.objects.create(
+            name="Test Category",
+            slug="test-category",
+        )
+
+        product = Product.objects.create(
+            name="Test Product",
+            slug="test-product",
+            description="Test product",
+            price=Decimal("50000"),
+            inventory=7,
+            category=category,
+            is_active=True,
+        )
+
+        OrderItem.objects.create(
+            order=self.order,
+            product=product,
+            quantity=3,
+            price=product.price,
+        )
+
+        product.inventory = 4
+        product.save(update_fields=["inventory"])
+
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "MOCK123",
+                "Status": "NOK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        product.refresh_from_db()
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+
+        self.assertEqual(product.inventory, 7)
+
+        self.assertEqual(
+            self.payment.status,
+            "failed",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_CANCELLED,
+        )
 
 class FailPaymentAPITest(APITestCase):
 

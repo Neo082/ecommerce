@@ -1,26 +1,54 @@
 
-from django.db import transaction
-from rest_framework.permissions import IsAuthenticated,IsAdminUser,AllowAny
-from rest_framework.views import APIView
-from rest_framework.response import Response
-from rest_framework import status
-from rest_framework.generics import RetrieveAPIView, ListAPIView,GenericAPIView
-from .models import Order, Payment
-from .serializers import OrderSerializer
 import logging
-from drf_spectacular.utils import (extend_schema,OpenApiExample,OpenApiParameter,OpenApiResponse,OpenApiParameter,)
-from drf_spectacular.utils import extend_schema_view
-from orders.services.exceptions import PaymentError
-from .services.payment_service import PaymentService
-from .services.zarinpal import ZarinpalGateway
-from .services.email import send_order_email
-from orders.services.gateway_factory import GatewayFactory
-from django.http import HttpResponse
-from django.shortcuts import redirect
-logger = logging.getLogger('payment')
 
-from .serializers import CreateOrderSerializer,StartPaymentSerializer, VerifyPaymentSerializer
-# Create your views here.
+from django.conf import settings
+from django.db import transaction
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404, redirect
+
+from drf_spectacular.utils import (
+    OpenApiExample,
+    OpenApiParameter,
+    OpenApiResponse,
+    extend_schema,
+    extend_schema_view,
+)
+
+from rest_framework import status
+from rest_framework.generics import (
+    GenericAPIView,
+    ListAPIView,
+    RetrieveAPIView,
+)
+from rest_framework.permissions import AllowAny, IsAdminUser, IsAuthenticated
+from rest_framework.response import Response
+from rest_framework.views import APIView
+
+from products.models import Product
+
+from .models import Order, Payment
+from .serializers import (
+    CreateOrderSerializer,
+    OrderDetailSerializer,
+    OrderListSerializer,
+    StartPaymentSerializer,
+    VerifyPaymentSerializer,
+)
+from .services.email import send_order_email
+from .services.exceptions import PaymentError
+from .services.gateway_factory import GatewayFactory
+from .services.invoice import InvoiceService
+from .services.payment_service import PaymentService
+
+
+logger = logging.getLogger("payment")
+
+
+# ============================================================
+# Orders
+# ============================================================
+
+
 @extend_schema(
     tags=["Orders"],
     summary="Create a new order",
@@ -33,48 +61,26 @@ from .serializers import CreateOrderSerializer,StartPaymentSerializer, VerifyPay
     responses={
         201: OpenApiResponse(
             description="Order created successfully.",
-            response={
-                "type": "object",
-                "properties": {
-                    "message": {
-                        "type": "string",
-                        "example": "Order created successfully",
-                    },
-                    "order_id": {
-                        "type": "integer",
-                        "example": 15,
-                    },
-                },
-            },
         ),
         400: OpenApiResponse(
-            description="Validation error (empty cart or insufficient inventory).",
+            description=(
+                "Validation error, empty cart, insufficient inventory, "
+                "or invalid coupon."
+            ),
         ),
         401: OpenApiResponse(
             description="Authentication credentials were not provided.",
         ),
     },
-    examples=[
-        OpenApiExample(
-            "Successful Response",
-            response_only=True,
-            value={
-                "message": "Order created successfully",
-                "order_id": 15,
-            },
-        ),
-    ],
 )
 class CreateOrderAPIView(GenericAPIView):
-
     permission_classes = [IsAuthenticated]
     serializer_class = CreateOrderSerializer
 
     def post(self, request):
-
         serializer = self.get_serializer(
             data=request.data,
-            context={'request': request}
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
@@ -83,21 +89,47 @@ class CreateOrderAPIView(GenericAPIView):
 
         return Response(
             {
-                'message': 'Order created successfully',
-                'order_id': order.id,
+                "message": "Order created successfully",
+                "order_id": order.id,
             },
-            status=status.HTTP_201_CREATED
+            status=status.HTTP_201_CREATED,
         )
+
+
+@extend_schema(
+    tags=["Orders"],
+    summary="List my orders",
+    description=(
+        "Returns a list of orders belonging to the authenticated user."
+    ),
+    responses={
+        200: OrderListSerializer(many=True),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+    },
+)
+class OrderListAPIView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = OrderListSerializer
+
+    def get_queryset(self):
+        return (
+            Order.objects
+            .filter(user=self.request.user)
+            .order_by("-created_at")
+        )
+
 
 @extend_schema(
     tags=["Orders"],
     summary="Retrieve order details",
     description=(
-        "Returns the details of a specific order that belongs to the "
-        "authenticated user, including all order items."
+        "Returns the details of a specific order belonging to "
+        "the authenticated user."
     ),
     responses={
-        200: OrderSerializer,
+        200: OrderDetailSerializer,
         401: OpenApiResponse(
             description="Authentication credentials were not provided.",
         ),
@@ -106,42 +138,176 @@ class CreateOrderAPIView(GenericAPIView):
         ),
     },
 )
-
 class OrderDetailAPIView(RetrieveAPIView):
-    serializer_class = OrderSerializer
     permission_classes = [IsAuthenticated]
+    serializer_class = OrderDetailSerializer
 
     def get_queryset(self):
-        return (Order.objects.filter(user=self.request.user).prefetch_related('items__product'))
+        return (
+            Order.objects
+            .filter(user=self.request.user)
+            .prefetch_related(
+                "items__product__images",
+            )
+        )
+
+
+@extend_schema(
+    tags=["Orders"],
+    summary="Filter my orders",
+    description=(
+        "Returns authenticated user's orders. "
+        "Optionally filters by order status."
+    ),
+    parameters=[
+        OpenApiParameter(
+            name="status",
+            type=str,
+            location=OpenApiParameter.QUERY,
+            required=False,
+            enum=[
+                "pending",
+                "paid",
+                "shipped",
+                "delivered",
+                "cancelled",
+            ],
+            description="Filter orders by status.",
+        ),
+    ],
+    responses={
+        200: OrderListSerializer(many=True),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+    },
+)
+class MyOrdersAPIView(ListAPIView):
+    permission_classes = [IsAuthenticated]
+    serializer_class = OrderListSerializer
+    queryset = Order.objects.none()
+
+    def get_queryset(self):
+        queryset = (
+            Order.objects
+            .filter(user=self.request.user)
+            .order_by("-created_at")
+        )
+
+        order_status = self.request.query_params.get("status")
+
+        if order_status:
+            queryset = queryset.filter(status=order_status)
+
+        return queryset
+
+
+@extend_schema(
+    tags=["Orders"],
+    summary="Cancel an order",
+    description=(
+        "Cancels an order belonging to the authenticated user and "
+        "restores product inventory."
+    ),
+    request=None,
+    responses={
+        200: OpenApiResponse(
+            description="Order cancelled successfully.",
+        ),
+        400: OpenApiResponse(
+            description="Order cannot be cancelled.",
+        ),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+        404: OpenApiResponse(
+            description="Order not found.",
+        ),
+    },
+)
+class CancelOrderAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def post(self, request, pk):
+        with transaction.atomic():
+            try:
+                order = (
+                    Order.objects
+                    .select_for_update()
+                    .prefetch_related("items__product")
+                    .get(
+                        pk=pk,
+                        user=request.user,
+                    )
+                )
+            except Order.DoesNotExist:
+                return Response(
+                    {"detail": "Order not found."},
+                    status=status.HTTP_404_NOT_FOUND,
+                )
+
+            if order.status == Order.STATUS_CANCELLED:
+                return Response(
+                    {"detail": "Order already cancelled."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            if not order.can_transition(Order.STATUS_CANCELLED):
+                return Response(
+                    {"detail": "Order cannot be cancelled."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            for item in order.items.all():
+                product = (
+                    Product.objects
+                    .select_for_update()
+                    .get(pk=item.product_id)
+                )
+
+                product.inventory += item.quantity
+                product.save(
+                    update_fields=["inventory"],
+                )
+
+            order.change_status(Order.STATUS_CANCELLED)
+
+        logger.info(
+            "Order cancelled | order_id=%s user_id=%s",
+            order.id,
+            request.user.id,
+        )
+
+        send_order_email(
+            order,
+            subject="Order Cancelled",
+            message=(
+                f"Your order #{order.id} has been cancelled."
+            ),
+        )
+
+        return Response(
+            {"detail": "Order cancelled successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+# ============================================================
+# Payments
+# ============================================================
+
 
 @extend_schema(
     tags=["Payments"],
     summary="Start payment",
     description=(
-        "Creates a payment transaction for an existing pending order and "
-        "returns the payment gateway URL."
+        "Creates a payment transaction for an existing pending order "
+        "and returns the payment gateway URL."
     ),
     request=StartPaymentSerializer,
     responses={
         200: OpenApiResponse(
             description="Payment started successfully.",
-            response={
-                "type": "object",
-                "properties": {
-                    "payment_id": {
-                        "type": "integer",
-                        "example": 10,
-                    },
-                    "authority": {
-                        "type": "string",
-                        "example": "A00000000000000000000000000123456789",
-                    },
-                    "payment_url": {
-                        "type": "string",
-                        "example": "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123456789",
-                    },
-                },
-            },
         ),
         400: OpenApiResponse(
             description="Invalid order or payment gateway error.",
@@ -157,56 +323,89 @@ class OrderDetailAPIView(RetrieveAPIView):
             value={
                 "payment_id": 10,
                 "authority": "A00000000000000000000000000123456789",
-                "payment_url": "https://sandbox.zarinpal.com/pg/StartPay/A00000000000000000000000000123456789",
+                "payment_url": (
+                    "https://sandbox.zarinpal.com/pg/StartPay/"
+                    "A00000000000000000000000000123456789"
+                ),
             },
         ),
     ],
 )
 class StartPaymentView(GenericAPIView):
-
     permission_classes = [IsAuthenticated]
     serializer_class = StartPaymentSerializer
 
     def post(self, request):
-
-    	serializer = self.get_serializer(
-        	data=request.data,
-        	context={"request": request},
-    	)
-
-    	serializer.is_valid(raise_exception=True)
-
-    	order = serializer.order
-
-    	payment = order.payment
-
-    	gateway = GatewayFactory.create()
-    	service = PaymentService(gateway)
-    	try :
-            result = service.request_payment(payment)
-    	except PaymentError as exc:
-                logger.exception("Payment request failed")
-                return Response(
-                    {"detail": str(exc)},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-    	return Response(
-                {
-                    "payment_id": payment.id,
-                    "authority": result["authority"],
-                    "payment_url": result["payment_url"],
-               },
-               status=status.HTTP_200_OK,
+        serializer = self.get_serializer(
+            data=request.data,
+            context={"request": request},
         )
+
+        serializer.is_valid(raise_exception=True)
+
+        order = serializer.order
+
+        if order.status != Order.STATUS_PENDING:
+            return Response(
+                {
+                    "detail": (
+                        "Payment can only be started for "
+                        "a pending order."
+                    )
+                },
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        payment = getattr(order, "payment", None)
+
+        if payment is None:
+            return Response(
+                {"detail": "Payment record not found."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        if payment.status == "success":
+            return Response(
+                {"detail": "Order has already been paid."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        gateway = GatewayFactory.create()
+        service = PaymentService(gateway)
+
+        try:
+            result = service.request_payment(payment)
+
+        except PaymentError as exc:
+            logger.exception(
+                "Payment request failed | order_id=%s payment_id=%s",
+                order.id,
+                payment.id,
+            )
+
+            return Response(
+                {"detail": str(exc)},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+
+        return Response(
+            {
+                "payment_id": payment.id,
+                "authority": result["authority"],
+                "payment_url": result["payment_url"],
+            },
+            status=status.HTTP_200_OK,
+        )
+
+
 @extend_schema_view(
     get=extend_schema(
         tags=["Payments"],
-        summary="Verify payment (Gateway callback)",
+        summary="Verify payment",
         description=(
             "Payment gateway callback endpoint. "
-            "The gateway redirects the user to this endpoint after payment "
-            "using the `Authority` and `Status` query parameters."
+            "The gateway redirects the user to this endpoint "
+            "using Authority and Status query parameters."
         ),
         parameters=[
             OpenApiParameter(
@@ -214,22 +413,22 @@ class StartPaymentView(GenericAPIView):
                 type=str,
                 location=OpenApiParameter.QUERY,
                 required=True,
-                description="Payment authority received from the payment gateway.",
+                description="Payment authority.",
             ),
             OpenApiParameter(
                 name="Status",
                 type=str,
                 location=OpenApiParameter.QUERY,
                 required=True,
-                description="Gateway payment status. Usually `OK` or `NOK`.",
+                description="Gateway payment status.",
             ),
         ],
         responses={
             200: OpenApiResponse(
-                description="Payment verified successfully.",
+                description="Payment already verified.",
             ),
             400: OpenApiResponse(
-                description="Verification failed or payment was cancelled.",
+                description="Payment verification failed.",
             ),
         },
     ),
@@ -237,7 +436,7 @@ class StartPaymentView(GenericAPIView):
         tags=["Payments"],
         summary="Verify payment manually",
         description=(
-            "Verifies a payment manually using the payment authority."
+            "Verifies a payment manually using its authority."
         ),
         request=VerifyPaymentSerializer,
         responses={
@@ -253,11 +452,14 @@ class StartPaymentView(GenericAPIView):
         },
     ),
 )
-
 class VerifyPaymentView(GenericAPIView):
-
-    permission_classes = [AllowAny]
     serializer_class = VerifyPaymentSerializer
+
+    def get_permissions(self):
+        if self.request.method == "GET":
+            return [AllowAny()]
+
+        return [IsAuthenticated()]
 
     def get(self, request):
         authority = request.GET.get("Authority")
@@ -270,13 +472,80 @@ class VerifyPaymentView(GenericAPIView):
             )
 
         if payment_status != "OK":
-            logger.info(
-                "User cancelled payment | authority=%s",
-                authority,
-            )
-            return Response(
-                {"detail": "Payment was cancelled."},
-                status=status.HTTP_400_BAD_REQUEST,
+            with transaction.atomic():
+                try:
+                    payment = (
+                        Payment.objects
+                        .select_for_update()
+                        .select_related("order")
+                        .get(authority=authority)
+                    )
+                except Payment.DoesNotExist:
+                    return Response(
+                        {"detail": "Payment not found."},
+                        status=status.HTTP_400_BAD_REQUEST,
+                    )
+
+                order = (
+                    Order.objects
+                    .select_for_update()
+                    .get(pk=payment.order_id)
+                )
+
+                # A successful payment must never be downgraded.
+                if payment.status == "success":
+                    logger.info(
+                        "Ignoring NOK callback for successful payment | "
+                        "payment_id=%s order_id=%s authority=%s",
+                        payment.id,
+                        order.id,
+                        authority,
+                    )
+
+                    return redirect(
+                        f"{settings.FRONTEND_URL}/payment/success"
+                        f"?order={order.id}"
+                        f"&ref={payment.ref_id}"
+                    )
+
+                # Only pending payments can transition to failed.
+                if payment.status == "pending":
+                    payment.status = "failed"
+                    payment.save(
+                        update_fields=["status"],
+                    )
+
+                    # Inventory was deducted when the order was created.
+                    # Restore it when the payment fails before the order
+                    # becomes paid.
+                    if order.status == Order.STATUS_PENDING:
+                        for item in order.items.all():
+                            product = (
+                                Product.objects
+                                .select_for_update()
+                                .get(pk=item.product_id)
+                            )
+
+                            product.inventory += item.quantity
+                            product.save(
+                                update_fields=["inventory"],
+                            )
+
+                        order.change_status(
+                            Order.STATUS_CANCELLED
+                        )
+
+                    logger.info(
+                        "Payment cancelled | payment_id=%s "
+                        "order_id=%s authority=%s",
+                        payment.id,
+                        order.id,
+                        authority,
+                    )
+
+            return redirect(
+                f"{settings.FRONTEND_URL}/payment/failed"
+                "?reason=cancelled"
             )
 
         serializer = self.get_serializer(
@@ -298,136 +567,89 @@ class VerifyPaymentView(GenericAPIView):
         service = PaymentService(gateway)
 
         try:
-            logger.info(
-                "Starting payment verification | payment_id=%s authority=%s",
+            result = service.verify_payment(payment)
+
+        except PaymentError:
+            logger.exception(
+                "Payment verification failed | payment_id=%s authority=%s",
                 payment.id,
                 authority,
             )
+
+            return redirect(
+                f"{settings.FRONTEND_URL}/payment/failed"
+                f"?order={payment.order_id}"
+                f"&reason=verification_failed"
+            )
+
+        return redirect(
+            f"{settings.FRONTEND_URL}/payment/success"
+            f"?order={payment.order_id}"
+            f"&ref={result['ref_id']}"
+        )
+
+    def post(self, request):
+        serializer = self.get_serializer(
+            data=request.data,
+            context={"request": request},
+        )
+
+        serializer.is_valid(raise_exception=True)
+
+        payment = serializer.payment
+
+        # Ownership check for manual verification.
+        if payment.order.user_id != request.user.id:
+            return Response(
+                {"detail": "Payment not found."},
+                status=status.HTTP_404_NOT_FOUND,
+            )
+
+        if payment.status == "success":
+            return Response(
+                {
+                    "detail": "Payment already verified.",
+                    "order_id": payment.order_id,
+                    "ref_id": payment.ref_id,
+                },
+                status=status.HTTP_200_OK,
+            )
+
+        gateway = GatewayFactory.create()
+        service = PaymentService(gateway)
+
+        try:
             result = service.verify_payment(payment)
+
         except PaymentError as exc:
-            logger.exception("Payment verification failed")
+            logger.exception(
+                "Manual payment verification failed | "
+                "payment_id=%s user_id=%s",
+                payment.id,
+                request.user.id,
+            )
+
             return Response(
                 {"detail": str(exc)},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if not result["success"]:
-            payment.status = "failed"
-            payment.save(update_fields=["status"])
-            logger.warning(
-                "Payment verification failed | payment_id=%s order_id=%s authority=%s",
-                payment.id,
-                payment.order.id,
-                payment.authority,
-            )
-            return Response(
-                {"detail": "Payment verification failed"},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-
-        with transaction.atomic():
-            payment.status = "success"
-            payment.ref_id = result["ref_id"]
-            payment.save(update_fields=["status", "ref_id"])
-
-            order = payment.order
-            order.change_status("paid")
-            logger.info(
-                "Payment verified successfully | payment_id=%s order_id=%s ref_id=%s",
-                payment.id,
-                order.id,
-                payment.ref_id,
-            )
-
-            #send_order_email(
-            #    order,
-            #    subject="Payment Successful",
-            #    message=f"Your order #{order.id} has been paid successfully.",
-            #)
-
         return Response(
             {
-                "detail": "Payment successful",
-                "order_id": order.id,
-                "ref_id": payment.ref_id,
+                "detail": "Payment successful.",
+                "order_id": payment.order_id,
+                "ref_id": result.get("ref_id"),
             },
             status=status.HTTP_200_OK,
         )
 
-    def post(self, request):
-
-    	serializer = self.get_serializer(
-        	data=request.data,
-        	context={"request": request},
-    	)
-
-    	serializer.is_valid(raise_exception=True)
-
-    	payment = serializer.payment
-
-    	if payment.status == "success":
-        	return Response(
-            	{"detail": "Payment already verified"},
-            	status=status.HTTP_200_OK,
-        	)
-
-    	gateway = GatewayFactory.create()
-    	service = PaymentService(gateway)
-
-    	try:
-                result = service.verify_payment(
-                    payment=payment,
-                    authority=payment.authority,
-                )
-    	except PaymentError as exc:
-                logger.exception("Payment verification failed")
-                return Response(
-                    {"detail": str(exc)},
-                    status=status.HTTP_400_BAD_REQUEST,
-                )
-
-    	if not result["success"]:
-        	payment.status = "failed"
-        	payment.save(update_fields=["status"])
-
-        	return Response(
-            		{"detail": "Payment verification failed"},
-            		status=status.HTTP_400_BAD_REQUEST,
-        	)
-
-    	with transaction.atomic():
-        	payment.status = "success"
-        	payment.ref_id = result["ref_id"]
-        	payment.save(update_fields=["status", "ref_id"])
-
-        	order = payment.order
-        	order.change_status("paid")
-
-        	logger.info(
-            		f"Payment {payment.id} verified for order {order.id}"
-        	)
-
-        	send_order_email(
-            		order,
-            		subject="Payment Successful",
-            		message=f"Your order #{order.id} has been paid successfully.",
-        	)
-
-    	return Response(
-        	{
-            		"detail": "Payment successful",
-            		"order_id": order.id,
-            		"ref_id": payment.ref_id,
-        	},
-        	status=status.HTTP_200_OK,
-    	)
 
 @extend_schema(
     tags=["Payments"],
     summary="Mark payment as failed",
     description=(
         "Marks a pending payment as failed. "
-        "This endpoint is primarily intended for testing and manual payment management."
+        "Primarily intended for local development and testing."
     ),
     request=VerifyPaymentSerializer,
     responses={
@@ -435,190 +657,70 @@ class VerifyPaymentView(GenericAPIView):
             description="Payment marked as failed successfully.",
         ),
         400: OpenApiResponse(
-            description=(
-                "Invalid payment authority, payment is already failed, "
-                "or payment has already been verified."
-            ),
+            description="Payment cannot be marked as failed.",
         ),
         401: OpenApiResponse(
             description="Authentication credentials were not provided.",
         ),
+        404: OpenApiResponse(
+            description="Payment not found.",
+        ),
     },
-    examples=[
-        OpenApiExample(
-            "Request",
-            request_only=True,
-            value={
-                "authority": "MOCK123"
-            },
-        ),
-        OpenApiExample(
-            "Successful Response",
-            response_only=True,
-            value={
-                "detail": "Payment failed"
-            },
-        ),
-    ],
 )
-
 class FailPaymentView(GenericAPIView):
-
     permission_classes = [IsAuthenticated]
     serializer_class = VerifyPaymentSerializer
 
     def post(self, request):
-
         serializer = self.get_serializer(
             data=request.data,
-            context={'request': request}
+            context={"request": request},
         )
 
         serializer.is_valid(raise_exception=True)
 
         payment = serializer.payment
 
-        if payment.status == 'success':
+        if payment.status == "success":
             return Response(
-                {'detail': 'Successful payment cannot be failed'},
-                status=status.HTTP_400_BAD_REQUEST
+                {"detail": "Successful payment cannot be failed"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
-        if payment.status == 'failed':
+
+        if payment.status == "failed":
             return Response(
-                {'detail': 'Payment already failed'},
-                status=status.HTTP_400_BAD_REQUEST
-            )
-        payment.status = 'failed'
-        payment.save(update_fields=['status'])
-        logger.warning(f"Payment {payment.id} failed for order {payment.order.id}")
-        return Response({'detail': 'Payment failed'})
-
-@extend_schema(
-    tags=["Orders"],
-    summary="List my orders",
-    description=(
-        "Returns a list of orders belonging to the authenticated user. "
-        "Results can be filtered by order status using the optional "
-        "`status` query parameter."
-    ),
-    parameters=[
-        OpenApiParameter(
-            name="status",
-            type=str,
-            location=OpenApiParameter.QUERY,
-            required=False,
-            description=(
-                "Filter orders by status. "
-                "Allowed values: pending, paid, shipped, delivered, cancelled."
-            ),
-            enum=[
-                "pending",
-                "paid",
-                "shipped",
-                "delivered",
-                "cancelled",
-            ],
-        ),
-    ],
-    responses={
-        200: OrderSerializer(many=True),
-        401: OpenApiResponse(
-            description="Authentication credentials were not provided.",
-        ),
-    },
-)
-
-class MyOrdersAPIView(ListAPIView):
-
-    permission_classes = [IsAuthenticated]
-    queryset = Order.objects.none()
-    serializer_class = OrderSerializer
-    def get_queryset(self):
-
-        if getattr(self, 'swagger_fake_view', False):
-            return Order.objects.none()
-
-        queryset = Order.objects.filter(
-            user=self.request.user
-        ).prefetch_related(
-            'items__product'
-        ).order_by('-id')
-
-        status = self.request.query_params.get('status')
-
-        if status:
-            queryset = queryset.filter(status=status)
-
-        return queryset
-
-@extend_schema(
-    tags=["Orders"],
-    summary="Cancel an order",
-    description=(
-        "Cancels an existing order owned by the authenticated user. "
-        "Product inventory is restored automatically."
-    ),
-    request=None,
-    responses={
-        200: OpenApiResponse(
-            description="Order cancelled successfully.",
-        ),
-        400: OpenApiResponse(
-            description="Order cannot be cancelled or is already cancelled.",
-        ),
-        401: OpenApiResponse(
-            description="Authentication credentials were not provided.",
-        ),
-        404: OpenApiResponse(
-            description="Order not found.",
-        ),
-    },
-)
-class CancelOrderAPIView(APIView):
-
-    permission_classes = [IsAuthenticated]
-
-    def post(self, request, pk):
-
-        try:
-            order = Order.objects.get(
-                id=pk,
-                user=request.user
-            )
-        except Order.DoesNotExist:
-            return Response(
-                {"detail": "Order not found"},
-                status=status.HTTP_404_NOT_FOUND
+                {"detail": "Payment already failed"},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        if order.status == 'cancelled':
-            return Response(
-                {"detail": "Order already cancelled"},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        payment.status = "failed"
+        payment.save(
+            update_fields=["status"],
+        )
 
-        if not order.can_transition('cancelled'):
-            return Response({"detail": "Order cannot be cancelled"},status=status.HTTP_400_BAD_REQUEST)
-        with transaction.atomic():
+        logger.warning(
+            "Payment %s failed for order %s",
+            payment.id,
+            payment.order_id,
+        )
 
-            # 🔁 برگرداندن موجودی کالا
-            for item in order.items.select_related('product'):
-                product = item.product
-                product.inventory += item.quantity
-                product.save(update_fields=['inventory'])
+        return Response(
+            {"detail": "Payment failed"},
+            status=status.HTTP_200_OK,
+        )
 
-            order.change_status('cancelled')
-            logger.info(f"Order {order.id} cancelled by user {request.user.id}")
-            send_order_email(order,subject="Order Cancelled",message=f"Your order #{order.id} has been cancelled.")
 
-        return Response({"detail": "Order cancelled successfully"})
+# ============================================================
+# Admin Orders
+# ============================================================
+
 
 @extend_schema(
     tags=["Admin Orders"],
     summary="Mark order as shipped",
     description=(
         "Marks a paid order as shipped. "
-        "This endpoint is available only to administrators."
+        "Only administrators can perform this action."
     ),
     request=None,
     responses={
@@ -640,50 +742,45 @@ class CancelOrderAPIView(APIView):
     },
 )
 class ShipOrderAPIView(APIView):
-
     permission_classes = [IsAdminUser]
 
     def post(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
 
-        try:
-            order = Order.objects.get(pk=pk)
-
-        except Order.DoesNotExist:
+        if not order.can_transition(Order.STATUS_SHIPPED):
             return Response(
-                {'detail': 'Order not found'},
-                status=status.HTTP_404_NOT_FOUND
+                {"detail": "Order cannot be marked as shipped."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            if not order.can_transition('shipped'):
-                return Response(
-                    {'error': 'Invalid transition'},
-                    status=400
-                )
+        order.change_status(Order.STATUS_SHIPPED)
 
-            order.change_status('shipped')
-            send_order_email(
-                order,
-                subject="Order Shipped",
-                message=f"Your order #{order.id} has been shipped."
-            )
+        logger.info(
+            "Order shipped | order_id=%s admin_id=%s",
+            order.id,
+            request.user.id,
+        )
 
-        except ValueError as e:
-            return Response(
-                {'detail': str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        send_order_email(
+            order,
+            subject="Order Shipped",
+            message=(
+                f"Your order #{order.id} has been shipped."
+            ),
+        )
 
-        return Response({
-            'detail': 'Order shipped successfully'
-        })
+        return Response(
+            {"detail": "Order shipped successfully."},
+            status=status.HTTP_200_OK,
+        )
+
 
 @extend_schema(
     tags=["Admin Orders"],
     summary="Mark order as delivered",
     description=(
         "Marks a shipped order as delivered. "
-        "This endpoint is available only to administrators."
+        "Only administrators can perform this action."
     ),
     request=None,
     responses={
@@ -705,50 +802,49 @@ class ShipOrderAPIView(APIView):
     },
 )
 class DeliverOrderAPIView(APIView):
-
     permission_classes = [IsAdminUser]
 
     def post(self, request, pk):
+        order = get_object_or_404(Order, pk=pk)
 
-        try:
-            order = Order.objects.get(pk=pk)
-
-        except Order.DoesNotExist:
+        if not order.can_transition(Order.STATUS_DELIVERED):
             return Response(
-                {'detail': 'Order not found'},
-                status=status.HTTP_404_NOT_FOUND
+                {"detail": "Order cannot be marked as delivered."},
+                status=status.HTTP_400_BAD_REQUEST,
             )
 
-        try:
-            if not order.can_transition('delivered'):
-                return Response(
-                    {'error': 'Invalid transition'},
-                    status=400
-                )
+        order.change_status(Order.STATUS_DELIVERED)
 
-            order.change_status('delivered')
-            send_order_email(
-                order,
-                subject="Order Delivered",
-                message=f"Your order #{order.id} has been delivered."
-            )
+        logger.info(
+            "Order delivered | order_id=%s admin_id=%s",
+            order.id,
+            request.user.id,
+        )
 
-        except ValueError as e:
-            return Response(
-                {'detail': str(e)},
-                status=status.HTTP_400_BAD_REQUEST
-            )
+        send_order_email(
+            order,
+            subject="Order Delivered",
+            message=(
+                f"Your order #{order.id} has been delivered."
+            ),
+        )
 
-        return Response({
-            'detail': 'Order delivered successfully'
-        })
+        return Response(
+            {"detail": "Order delivered successfully."},
+            status=status.HTTP_200_OK,
+        )
+
+
+# ============================================================
+# Mock Payment
+# ============================================================
+
+
 @extend_schema(
     tags=["Payments"],
     summary="Mock payment gateway",
     description=(
-        "Mock payment gateway used for local development and testing. "
-        "Displays a simple HTML page that lets you simulate a successful "
-        "or failed payment."
+        "Fake payment gateway for local development and testing."
     ),
     request=None,
     responses={
@@ -756,32 +852,30 @@ class DeliverOrderAPIView(APIView):
             description="Mock payment gateway HTML page.",
         ),
         302: OpenApiResponse(
-            description="Redirects to the payment verification endpoint.",
+            description="Redirects to payment verification.",
         ),
     },
 )
 class MockPaymentView(APIView):
-    permission_classes = []
+    permission_classes = [AllowAny]
 
     def get(self, request, authority):
-
         payment_status = request.GET.get("status")
 
         if payment_status == "success":
             return redirect(
-                f"/api/orders/payments/verify/"
+                "/api/orders/payments/verify/"
                 f"?Authority={authority}&Status=OK"
             )
 
         if payment_status == "failed":
             return redirect(
-                f"/api/orders/payments/verify/"
+                "/api/orders/payments/verify/"
                 f"?Authority={authority}&Status=NOK"
             )
 
         html = f"""
         <html>
-
         <head>
             <title>Mock Payment Gateway</title>
         </head>
@@ -792,12 +886,22 @@ class MockPaymentView(APIView):
 
             <hr>
 
-            <p><strong>Authority:</strong> {authority}</p>
+            <p>
+                <strong>Authority:</strong>
+                {authority}
+            </p>
 
             <br>
 
             <a href="?status=success">
-                <button style="padding:10px;background:green;color:white;font-size:18px;">
+                <button
+                    style="
+                        padding:10px;
+                        background:green;
+                        color:white;
+                        font-size:18px;
+                    "
+                >
                     پرداخت موفق
                 </button>
             </a>
@@ -805,14 +909,68 @@ class MockPaymentView(APIView):
             <br><br>
 
             <a href="?status=failed">
-                <button style="padding:10px;background:red;color:white;font-size:18px;">
+                <button
+                    style="
+                        padding:10px;
+                        background:red;
+                        color:white;
+                        font-size:18px;
+                    "
+                >
                     پرداخت ناموفق
                 </button>
             </a>
 
         </body>
-
         </html>
         """
 
         return HttpResponse(html)
+
+
+# ============================================================
+# Invoice
+# ============================================================
+
+
+@extend_schema(
+    tags=["Orders"],
+    summary="Download order invoice",
+    description=(
+        "Downloads the PDF invoice for an order belonging to "
+        "the authenticated user."
+    ),
+    responses={
+        200: OpenApiResponse(
+            description="PDF invoice file.",
+        ),
+        401: OpenApiResponse(
+            description="Authentication credentials were not provided.",
+        ),
+        404: OpenApiResponse(
+            description="Order not found.",
+        ),
+    },
+)
+class DownloadInvoiceAPIView(APIView):
+    permission_classes = [IsAuthenticated]
+
+    def get(self, request, order_id):
+        order = get_object_or_404(
+            Order,
+            pk=order_id,
+            user=request.user,
+        )
+
+        pdf = InvoiceService.generate(order)
+
+        response = HttpResponse(
+            pdf,
+            content_type="application/pdf",
+        )
+
+        response["Content-Disposition"] = (
+            f'attachment; filename="invoice-{order.id}.pdf"'
+        )
+
+        return response

@@ -1,9 +1,9 @@
 from django.urls import path
-from .views import (CreateOrderAPIView,
+from .views import (CreateOrderAPIView,OrderListAPIView,
                     OrderDetailAPIView,StartPaymentView,
                     VerifyPaymentView, FailPaymentView,
                     MyOrdersAPIView,CancelOrderAPIView,
-                    DeliverOrderAPIView,ShipOrderAPIView,MockPaymentView)
+                    DeliverOrderAPIView,ShipOrderAPIView,MockPaymentView,DownloadInvoiceAPIView)
 
 
 urlpatterns = [
@@ -27,4 +27,5 @@ urlpatterns = [
 
     path("payments/mock/<str:authority>/",MockPaymentView.as_view(),name="mock-payment",),
 
+    path("<int:order_id>/invoice/",DownloadInvoiceAPIView.as_view(),name="download-invoice",),
 ]
