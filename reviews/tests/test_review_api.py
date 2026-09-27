@@ -1,6 +1,6 @@
 from rest_framework.test import APITestCase
 from rest_framework import status
-
+from django.test import override_settings
 from django.urls import reverse
 
 from account.models import User
@@ -9,6 +9,7 @@ from products.models import Category, Product
 from reviews.models import Review
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class ReviewAPITest(APITestCase):
 
     def setUp(self):

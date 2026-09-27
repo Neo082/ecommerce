@@ -3,6 +3,7 @@ import logging
 from django.db import transaction
 
 from coupons.models import Coupon, CouponUsage
+from products.models import Product
 
 from .exceptions import PaymentError
 from .gateway import PaymentGateway
@@ -137,19 +138,84 @@ class PaymentService:
         # --------------------------------------------------
 
         if not result.get("success"):
-            payment.status = "failed"
+            with transaction.atomic():
+                payment = (
+                    payment.__class__
+                    .objects
+                    .select_for_update()
+                    .select_related("order")
+                    .get(pk=payment.pk)
+                )
 
-            payment.save(
-                update_fields=["status"]
-            )
+                # A concurrent verification may have succeeded
+                # while the gateway request was in progress.
+                if payment.status == "success":
+                    logger.info(
+                        "Ignoring failed gateway result for "
+                        "already successful payment | "
+                        "payment_id=%s order_id=%s",
+                        payment.id,
+                        payment.order_id,
+                    )
 
-            logger.warning(
-                "Payment verification failed | "
-                "payment_id=%s authority=%s code=%s",
-                payment.id,
-                authority,
-                result.get("code"),
-            )
+                    return {
+                        "success": True,
+                        "ref_id": payment.ref_id,
+                        "card_pan": payment.card_pan,
+                        "fee": payment.fee,
+                        "fee_type": payment.fee_type,
+                        "already_verified": True,
+                    }
+
+                order = (
+                    Order.objects
+                    .select_for_update()
+                    .get(pk=payment.order_id)
+                )
+
+                # Only a pending payment can trigger cancellation.
+                # This prevents duplicate inventory restoration.
+                if payment.status == "pending":
+                    payment.status = "failed"
+                    payment.save(
+                        update_fields=["status"],
+                    )
+
+                    # Inventory was deducted when the order was
+                    # created, so restore it when verification fails.
+                    if order.status == Order.STATUS_PENDING:
+                        for item in order.items.all():
+                            product = (
+                                Product.objects
+                                .select_for_update()
+                                .get(pk=item.product_id)
+                            )
+
+                            product.inventory += item.quantity
+                            product.save(
+                                update_fields=["inventory"],
+                            )
+
+                        order.change_status(
+                            Order.STATUS_CANCELLED
+                        )
+
+                        logger.info(
+                            "Payment verification failed; "
+                            "order cancelled and inventory restored | "
+                            "payment_id=%s order_id=%s",
+                            payment.id,
+                            order.id,
+                        )
+
+                logger.warning(
+                    "Payment verification failed | "
+                    "payment_id=%s order_id=%s authority=%s code=%s",
+                    payment.id,
+                    order.id,
+                    authority,
+                    result.get("code"),
+                )
 
             raise PaymentError(
                 f"{result.get('message', 'Payment verification failed.')} "

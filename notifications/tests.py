@@ -1,13 +1,14 @@
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
-
+from django.test import override_settings
 from .models import Notification
 
 
 User = get_user_model()
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class NotificationListTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -102,6 +103,7 @@ class NotificationListTests(APITestCase):
             first.id,
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class NotificationMarkAsReadTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -194,6 +196,7 @@ class NotificationMarkAsReadTests(APITestCase):
         self.assertTrue(self.notification.is_read)
         self.assertTrue(response.data["is_read"])
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class NotificationMarkAllAsReadTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(
@@ -354,6 +357,7 @@ class NotificationMarkAllAsReadTests(APITestCase):
             0,
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class NotificationUnreadCountTests(APITestCase):
     def setUp(self):
         self.user = User.objects.create_user(

@@ -1,5 +1,6 @@
 from decimal import Decimal
 
+from django.conf import settings
 from django.test import TestCase
 
 from account.models import User
@@ -36,6 +37,14 @@ class MockGatewayTests(TestCase):
         self.assertEqual(
             result["authority"],
             f"MOCK-{self.payment.id}",
+        )
+
+        self.assertEqual(
+            result["payment_url"],
+            (
+                f"{settings.FRONTEND_URL.rstrip('/')}"
+                f"/api/orders/payments/mock/MOCK-{self.payment.id}/"
+            ),
         )
 
         self.assertIn(

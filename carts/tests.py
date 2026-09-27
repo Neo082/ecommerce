@@ -1,6 +1,6 @@
 
 from decimal import Decimal
-
+from django.test import override_settings
 from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
@@ -13,6 +13,7 @@ from .models import Cart, CartItem
 User = get_user_model()
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class CartAPITestCase(APITestCase):
 
     def setUp(self):

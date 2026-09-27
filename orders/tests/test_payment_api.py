@@ -5,10 +5,11 @@ from django.contrib.auth import get_user_model
 from rest_framework import status
 from rest_framework.test import APITestCase
 from products.models import Category, Product
-from orders.models import Order, Payment
+from django.test import override_settings
 
 User = get_user_model()
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class StartPaymentAPITest(APITestCase):
 
     def setUp(self):
@@ -31,6 +32,7 @@ class StartPaymentAPITest(APITestCase):
             amount=self.order.total_price,
             status="pending",
         )
+
 
     @patch("orders.views.GatewayFactory.create")
     def test_start_payment_success(self, mock_create_gateway):
@@ -134,6 +136,8 @@ class StartPaymentAPITest(APITestCase):
 
         mock_gateway.request_payment.assert_called_once_with(self.payment)
 
+
+@override_settings(SECURE_SSL_REDIRECT=False)
 class VerifyPaymentAPITest(APITestCase):
 
     def setUp(self):
@@ -157,6 +161,86 @@ class VerifyPaymentAPITest(APITestCase):
             status="pending",
             authority="MOCK123",
         )
+
+    @patch("orders.views.GatewayFactory.create")
+    def test_verify_payment_gateway_failure_cancels_order_and_restores_inventory(
+        self,
+        mock_create_gateway,
+    ):
+        category = Category.objects.create(
+            name="Electronics",
+            slug="electronics",
+        )
+
+        product = Product.objects.create(
+            category=category,
+            name="Laptop",
+            slug="laptop",
+            description="Test product",
+            price=Decimal("100000.00"),
+            inventory=8,
+            is_active=True,
+        )
+
+        OrderItem.objects.create(
+            order=self.order,
+            product=product,
+            quantity=2,
+            price=product.price,
+        )
+
+        mock_gateway = MagicMock()
+        mock_gateway.verify_payment.return_value = {
+            "success": False,
+            "code": -1,
+            "message": "Verification failed",
+        }
+
+        mock_create_gateway.return_value = mock_gateway
+
+        response = self.client.get(
+            "/api/orders/payments/verify/",
+            {
+                "Authority": "MOCK123",
+                "Status": "OK",
+            },
+        )
+
+        self.assertEqual(
+            response.status_code,
+            status.HTTP_302_FOUND,
+        )
+
+        self.assertIn(
+            "/payment/failed",
+            response["Location"],
+        )
+
+        self.assertIn(
+            "reason=verification_failed",
+            response["Location"],
+        )
+
+        self.payment.refresh_from_db()
+        self.order.refresh_from_db()
+        product.refresh_from_db()
+
+        self.assertEqual(
+            self.payment.status,
+            "failed",
+        )
+
+        self.assertEqual(
+            self.order.status,
+            Order.STATUS_CANCELLED,
+        )
+
+        self.assertEqual(
+            product.inventory,
+            10,
+        )
+
+        mock_gateway.verify_payment.assert_called_once()
 
     @patch("orders.views.GatewayFactory.create")
     def test_verify_payment_success(self, mock_create_gateway):
@@ -571,6 +655,7 @@ class VerifyPaymentAPITest(APITestCase):
             Order.STATUS_CANCELLED,
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class FailPaymentAPITest(APITestCase):
 
     def setUp(self):

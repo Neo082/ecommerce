@@ -1,7 +1,6 @@
-
+from django.test import TestCase, override_settings
 from datetime import timedelta
 from decimal import Decimal
-from django.test import TestCase
 from django.utils import timezone
 from .services import (
     CouponValidationError,
@@ -271,6 +270,7 @@ class CouponValidationTests(TestCase):
             Decimal("0.00"),
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class CouponValidateAPITests(APITestCase):
 
     def setUp(self):

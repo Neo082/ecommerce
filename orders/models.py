@@ -38,6 +38,36 @@ class Order(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
     cart_snapshot_hash = models.CharField(max_length=64, null=True, blank=True)
 
+    shipping_recipient_name = models.CharField(
+        max_length=150,
+        null=True,
+        blank=True,
+    )
+    shipping_phone_number = models.CharField(
+        max_length=11,
+        null=True,
+        blank=True,
+    )
+    shipping_province = models.CharField(
+        max_length=100,
+        null=True,
+        blank=True,
+    )
+    shipping_city = models.CharField(
+        max_length=100,
+        null=True,
+        blank=True,
+    )
+    shipping_postal_code = models.CharField(
+        max_length=10,
+        null=True,
+        blank=True,
+    )
+    shipping_address = models.TextField(
+        null=True,
+        blank=True,
+    )
+
     def __str__(self):
         return f'Order #{self.id}'
 

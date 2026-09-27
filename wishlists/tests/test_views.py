@@ -1,7 +1,7 @@
 from decimal import Decimal
 
 from django.urls import reverse
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from rest_framework import status
 from rest_framework.test import APIClient
 
@@ -10,6 +10,7 @@ from products.models import Category, Product
 from wishlists.models import Wishlist, WishlistItem
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class WishlistAPITests(TestCase):
 
     def setUp(self):

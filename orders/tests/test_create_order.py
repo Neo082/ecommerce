@@ -6,7 +6,7 @@ from django.utils import timezone
 from rest_framework.test import APIRequestFactory
 from rest_framework.exceptions import ValidationError
 
-from account.models import User
+from account.models import User, Address
 from carts.models import Cart, CartItem
 from products.models import Category, Product
 from orders.models import Order, Payment
@@ -51,10 +51,25 @@ class CreateOrderSerializerTests(TestCase):
         self.request = self.factory.post("/api/orders/")
 
         self.request.user = self.user
+
+        self.address = Address.objects.create(
+            user=self.user,
+            title="Home",
+            recipient_name="Test User",
+            phone_number="09123456789",
+            province="Tehran",
+            city="Tehran",
+            postal_code="1234567890",
+            address="Test street, Test alley",
+        )
+
+        self.order_data = {
+            "address_id": self.address.id,
+        }
     def test_create_order_success(self):
 
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
         )
 
@@ -91,7 +106,7 @@ class CreateOrderSerializerTests(TestCase):
         self.cart.items.all().delete()
 
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
         )
 
@@ -117,7 +132,7 @@ class CreateOrderSerializerTests(TestCase):
         cart_item.save()
 
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
         )
 
@@ -144,7 +159,7 @@ class CreateOrderSerializerTests(TestCase):
         )
     def test_create_order_items_and_total_price(self):
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
        )
 
@@ -180,7 +195,7 @@ class CreateOrderSerializerTests(TestCase):
         )
     def test_create_order_creates_pending_payment(self):
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
         )
 
@@ -213,7 +228,7 @@ class CreateOrderSerializerTests(TestCase):
         mock_payment_create.side_effect = Exception("Database Error")
 
         serializer = CreateOrderSerializer(
-            data={},
+            data=self.order_data,
             context={"request": self.request},
         )
 
@@ -275,6 +290,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},
@@ -315,6 +331,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},
@@ -348,6 +365,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},
@@ -370,6 +388,7 @@ class CreateOrderSerializerTests(TestCase):
     def test_create_order_with_invalid_coupon(self):
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": "DOESNOTEXIST",
             },
             context={"request": self.request},
@@ -410,6 +429,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},
@@ -436,6 +456,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},
@@ -461,6 +482,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": "welcome10",
             },
             context={"request": self.request},
@@ -487,6 +509,7 @@ class CreateOrderSerializerTests(TestCase):
 
         serializer = CreateOrderSerializer(
             data={
+                **self.order_data,
                 "coupon_code": coupon.code,
             },
             context={"request": self.request},

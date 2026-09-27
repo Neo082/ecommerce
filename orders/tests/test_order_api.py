@@ -2,11 +2,13 @@ from decimal import Decimal
 
 from django.contrib.auth import get_user_model
 from django.urls import reverse
+from django.test import override_settings
 
 from rest_framework import status
 from rest_framework.test import APITestCase
 
 from carts.models import Cart, CartItem
+from account.models import Address
 from orders.models import Order, OrderItem
 
 from products.models import Product, Category
@@ -15,6 +17,7 @@ from django.db.models.deletion import ProtectedError
 User = get_user_model()
 
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class OrderAPITestCase(APITestCase):
 
     def setUp(self):
@@ -52,6 +55,17 @@ class OrderAPITestCase(APITestCase):
             quantity=2,
         )
 
+        self.address = Address.objects.create(
+            user=self.user,
+            title="Home",
+            recipient_name="Test User",
+            phone_number="09123456789",
+            province="Tehran",
+            city="Tehran",
+            postal_code="1234567890",
+            address="Test street, Test alley",
+        )
+
     def create_user(
         self,
         username,
@@ -69,7 +83,9 @@ class OrderAPITestCase(APITestCase):
     def test_order_detail_success(self):
 
         response = self.client.post(
-            reverse("create-order")
+            reverse("create-order"),
+            {"address_id": self.address.id},
+            format="json",
         )
 
         order = Order.objects.get(
@@ -102,7 +118,11 @@ class OrderAPITestCase(APITestCase):
 
         url = reverse("create-order")
 
-        response = self.client.post(url)
+        response = self.client.post(
+            url,
+            {"address_id": self.address.id},
+            format="json",
+        )
 
         print(response.status_code)
         print(response.headers)
@@ -134,7 +154,11 @@ class OrderAPITestCase(APITestCase):
 
         url = reverse("create-order")
 
-        response = self.client.post(url)
+        response = self.client.post(
+            url,
+            {"address_id": self.address.id},
+            format="json",
+        )
 
         self.assertEqual(
             response.status_code,
@@ -165,7 +189,9 @@ class OrderAPITestCase(APITestCase):
     def test_order_detail_other_user_returns_404(self):
 
         response = self.client.post(
-            reverse("create-order")
+            reverse("create-order"),
+            {"address_id": self.address.id},
+            format="json",
         )
 
         order = Order.objects.get(

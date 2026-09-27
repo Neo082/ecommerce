@@ -4,8 +4,11 @@ from typing import Optional
 
 from django.db import transaction
 from django.db.models import F
+from drf_spectacular.types import OpenApiTypes
+from drf_spectacular.utils import extend_schema_field
 from rest_framework import serializers
 
+from account.models import Address
 from carts.models import Cart
 from coupons.models import Coupon
 from coupons.services import (
@@ -18,6 +21,10 @@ from .models import Order, OrderItem, Payment
 
 
 class CreateOrderSerializer(serializers.Serializer):
+    address_id = serializers.IntegerField(
+        required=True,
+        write_only=True,
+    )
     coupon_code = serializers.CharField(
         required=False,
         allow_blank=True,
@@ -41,6 +48,21 @@ class CreateOrderSerializer(serializers.Serializer):
     def validate(self, attrs):
         user = self.context["request"].user
 
+        address_id = attrs.get("address_id")
+
+        try:
+            address = Address.objects.get(
+                id=address_id,
+                user=user,
+            )
+        except Address.DoesNotExist:
+            raise serializers.ValidationError(
+                {
+                    "address_id": (
+                        "Invalid delivery address."
+                    )
+                }
+            )
         try:
             cart = user.cart
         except Cart.DoesNotExist:
@@ -100,13 +122,14 @@ class CreateOrderSerializer(serializers.Serializer):
 
         attrs["cart"] = cart
         attrs["coupon"] = coupon
-
+        attrs["address"] = address
         return attrs
 
     def create(self, validated_data):
         cart = validated_data["cart"]
         user = cart.user
         coupon = validated_data.get("coupon")
+        address = validated_data["address"]
 
         with transaction.atomic():
             cart_hash = self.get_cart_hash(cart)
@@ -213,6 +236,12 @@ class CreateOrderSerializer(serializers.Serializer):
                 coupon=coupon,
                 discount_amount=discount_amount,
                 total_price=total_price,
+                shipping_recipient_name=address.recipient_name,
+                shipping_phone_number=address.phone_number,
+                shipping_province=address.province,
+                shipping_city=address.city,
+                shipping_postal_code=address.postal_code,
+                shipping_address=address.address,
             )
 
             order_items = []
@@ -324,6 +353,21 @@ class OrderDetailSerializer(
         read_only=True,
     )
 
+    shipping_address = serializers.SerializerMethodField()
+    @extend_schema_field(OpenApiTypes.OBJECT)
+    def get_shipping_address(self, obj):
+        if not obj.shipping_address:
+            return None
+
+        return {
+            "recipient_name": obj.shipping_recipient_name,
+            "phone_number": obj.shipping_phone_number,
+            "province": obj.shipping_province,
+            "city": obj.shipping_city,
+            "postal_code": obj.shipping_postal_code,
+            "address": obj.shipping_address,
+        }
+
     class Meta:
         model = Order
         fields = (
@@ -333,6 +377,7 @@ class OrderDetailSerializer(
             "discount_amount",
             "coupon",
             "created_at",
+            "shipping_address",
             "items",
         )
 

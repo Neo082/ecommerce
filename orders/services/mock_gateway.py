@@ -1,3 +1,5 @@
+from django.conf import settings
+
 from .gateway import PaymentGateway
 
 
@@ -14,7 +16,8 @@ class MockGateway(PaymentGateway):
             "code": 100,
             "authority": authority,
             "payment_url": (
-                f"http://localhost:8000/api/orders/payments/mock/{authority}/"
+                f"{settings.FRONTEND_URL.rstrip('/')}"
+                f"/api/orders/payments/mock/{authority}/"
             ),
         }
 

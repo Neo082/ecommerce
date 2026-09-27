@@ -24,6 +24,7 @@ backups/
 
 *.log
 *.bak
+*.save
 *.swp
 
 celerybeat-schedule*

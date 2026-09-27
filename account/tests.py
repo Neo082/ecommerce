@@ -1,4 +1,4 @@
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.core.cache import cache
 from .models import Address
 from rest_framework import status
@@ -9,6 +9,7 @@ from django.urls import reverse
 
 User = get_user_model()
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class RefreshTokenRateLimitTests(APITestCase):
 
     def setUp(self):
@@ -63,6 +64,7 @@ class RefreshTokenRateLimitTests(APITestCase):
             status.HTTP_429_TOO_MANY_REQUESTS,
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class LoginRateLimitTests(APITestCase):
 
     def setUp(self):
@@ -135,6 +137,7 @@ class AddressModelTests(TestCase):
             'Home - test@example.com'
         )
 
+@override_settings(SECURE_SSL_REDIRECT=False)
 class AddressAPITests(APITestCase):
 
     def setUp(self):
